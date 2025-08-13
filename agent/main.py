@@ -11,12 +11,11 @@ from langchain.chat_models import init_chat_model
 from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import ToolNode
 from langgraph.graph import StateGraph, START, END
+from langchain_core.messages import HumanMessage, SystemMessage
+
 
 load_dotenv()
 
-# =====================
-# ENV CONFIG
-# =====================
 IMAP_HOST = os.getenv("IMAP_HOST", "")
 IMAP_USER = os.getenv("IMAP_USER", "")
 IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "")
@@ -24,9 +23,6 @@ IMAP_FOLDER = "INBOX"
 
 CHAT_MODEL = "qwen3:8b"
 
-# =====================
-# BASE HELPERS
-# =====================
 def connect():
     """Login to mailbox and return connection."""
     mb = MailBox(IMAP_HOST)
@@ -35,24 +31,37 @@ def connect():
 
 def get_today() -> str:
     """Returns today's date in %Y-%m-%d format."""
+    print("Get today")
     return datetime.date.today().isoformat()
 
-def list_unread_emails() -> str:
-    """Return JSON list of all unread messages with uid, subject, date, and sender."""
+def list_unread_emails():
+    """Return JSON list of all unread messages with uid, date."""
+    print("Get list_unread_emails")
     with connect() as mb:
         unread = list(mb.fetch(criteria=AND(seen=False), headers_only=True, mark_seen=False))
     return json.dumps([
-        {
-            "uid": mail.uid,
-            "date": mail.date.astimezone().strftime("%Y-%m-%d %H:%M"),
-            "subject": mail.subject,
-            "sender": mail.from_,
-        }
+        {"uid": mail.uid, "date": mail.date.strftime("%Y-%m-%d")}
         for mail in unread
     ])
 
+# def list_unread_emails() -> str:
+#     """Return JSON list of all unread messages with uid, subject, date, and sender."""
+#     with connect() as mb:
+#         unread = list(mb.fetch(criteria=AND(seen=False), headers_only=True, mark_seen=False))
+#     return json.dumps([
+#         {
+#             "uid": mail.uid,
+#             "date": mail.date.astimezone().strftime("%Y-%m-%d %H:%M"),
+#             "subject": mail.subject,
+#             "sender": mail.from_,
+#         }
+#         for mail in unread
+#     ])
+
 def summarize_email(uid: str) -> str:
     """Summarize email by IMAP UID."""
+
+    print(f"Summarize email {uid}")
     with connect() as mb:
         mail = next(mb.fetch(AND(uid=uid), mark_seen=False), None)
         if not mail:
@@ -66,9 +75,6 @@ def summarize_email(uid: str) -> str:
         )
         return raw_llm.invoke(prompt).content
 
-# =====================
-# TOOL DEFINITIONS
-# =====================
 class EmptyInput(BaseModel):
     pass
 
@@ -96,9 +102,7 @@ summarize_email_tool = StructuredTool.from_function(
     args_schema=SummarizeEmailInput,
 )
 
-# =====================
-# LLM CONFIG
-# =====================
+
 SYSTEM_PROMPT = """
 You are an email assistant with access to these tools:
 1. get_today() - get today's date.
@@ -116,9 +120,6 @@ llm = llm.bind_tools([get_today_tool, list_unread_emails_tool, summarize_email_t
 
 raw_llm = init_chat_model(CHAT_MODEL, model_provider="ollama")
 
-# =====================
-# GRAPH LOGIC
-# =====================
 class Message(TypedDict):
     role: str
     content: str
@@ -152,29 +153,29 @@ builder.add_conditional_edges("llm", router, {"tools": "tools", "end": END})
 graph = builder.compile()
 
 if __name__ == '__main__':
-    result = graph.invoke({
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "Show me today's emails"}
-        ]
-    })
-    print(result['messages'][-1].content)
+    # result = graph.invoke({
+    #     "messages": [
+    #         {"role": "system", "content": SYSTEM_PROMPT},
+    #         {"role": "user", "content": "Show me today's emails"}
+    #     ]
+    # })
+    # print(result['messages'][-1].content)
     
-    # state: ChatState = {'messages': []}
+    state: ChatState = {'messages': []}
 
-    # print('Type instruction or "quit".\n')
+    print('Type instruction or "quit".\n')
 
-    # while True:
-    #     user_message = input('> ')
+    while True:
+        user_message = input('> ')
 
-    #     if user_message.lower() == 'quit':
-    #         break
+        if user_message.lower() == 'quit':
+            break
 
-    #     state['messages'].append(SystemMessage(content=SYSTEM_PROMPT))
+        # state['messages'].append(SystemMessage(content=SYSTEM_PROMPT))
 
-    #     state['messages'].append({'role': 'user', 'content': user_message})
+        state['messages'].append(HumanMessage(content=user_message))
 
-    #     state = graph.invoke(state)
+        state = graph.invoke(state)
 
-    #     print(state['messages'][-1].content)
+        print(state['messages'][-1].content)
 
